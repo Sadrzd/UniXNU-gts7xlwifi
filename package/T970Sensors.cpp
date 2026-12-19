@@ -29,6 +29,9 @@
 //   256 the motion HID devices without the keyboard collection (NativeHidInput.cpp; the shape before main4, never opened)
 //   512 synthetic gravity cycles the four orientations (bit 32)
 // t970-sensors-fw=DIR (default /private/var/ngpu/firmware/slpi), t970-sensors-hz (default 25), t970-sensors-axes (see axes()).
+// t970-sensors-orient-hold-ms=N (default 0 = off): rate-limit orientation changes sent to the HID device to one per N ms.
+// A bisection aid for the rotation reset (README known issues): with a hold set, rapid re-layouts cannot stack up, and each
+// suppressed change is logged; the first change after boot is never held. It does not fix the reset itself.
 // The ADSP: with t970-adsp >= 2 it owns the IPCC interrupt and the AOSS mailbox. Then this driver waits for its ready stage, gets its
 // doorbells through t970_ipcc_forward (called from T970Adsp's interrupt handler, if that hook is there; it polls every 20 ms anyway)
 // and sends load_state through t970_adsp_qmp_send (weak here; T970Adsp's strong one replaces it).
@@ -447,12 +450,29 @@ void orient(int32_t x, int32_t y, int32_t z) {
     else if (ay > 700 && ay > ax + 300 && ay > az + 300) next = y < 0 ? 1 : 2; // gravity along -y: portrait
     else if (az > 700 && az > ax + 300 && az > ay + 300) next = z < 0 ? 5 : 6; // gravity along -z: screen up
     if (next < 0 || next == gOrientation) return;
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    const int32_t nowMs = (int32_t)(ns / 1000000);
+    // Optional rate limit (t970-sensors-orient-hold-ms, default 0 = off): suppress a change that follows the last sent one
+    // too closely, so rotation-reset bisection can tell stacked re-layouts from a single turn. The suppressed orientation is
+    // not latched: a later sample that still decides it, once the hold has passed, sends it then.
+    static unsigned holdMs = 0;
+    static bool holdRead = false;
+    if (!holdRead) {holdRead = true; PE_parse_boot_argn("t970-sensors-orient-hold-ms", &holdMs, sizeof holdMs); if (holdMs > 60000) holdMs = 60000;}
+    static int lastHeld = -1;
+    if (holdMs && gOrientation >= 0 && nowMs - t970_orient[3] < (int32_t)holdMs) {
+        if (next != lastHeld) {
+            lastHeld = next;
+            usbLog("[sensors] orientation -> %s held (%d ms since last, hold %u ms)", kOrientNames[next],
+                   (int)(nowMs - t970_orient[3]), holdMs);
+        }
+        return;
+    }
+    lastHeld = -1;
     gOrientation = next;
     t970_orient[0] = next;
     t970_orient[1] = t970_orient[1] + 1;
-    uint64_t ns = 0;
-    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
-    t970_orient[3] = (int32_t)(ns / 1000000);
+    t970_orient[3] = nowMs;
     usbLog("[sensors] orientation -> %s", kOrientNames[next]);
     void (*sink)(void *, uint64_t) = gOrientSink;
     if (sink) {t970_orient[2] = t970_orient[2] + 1; sink(gOrientContext, 1ull << next);}

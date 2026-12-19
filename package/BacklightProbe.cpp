@@ -416,7 +416,7 @@ extern "C" void alioth_backlight_probe(void) {
 // PP_SYNC_CONFIG_HEIGHT 0x008, PP_INT_COUNT_VAL 0x014 (read pointer frame count in bits 31:16, line count in 15:0), PP_LINE_COUNT
 // 0x02C, PP_AUTOREFRESH_CONFIG 0x030; INTF_TIMING_ENGINE_EN 0x000, INTF_FRAME_COUNT 0x0AC, INTF_STATUS 0x26C. Each call gives the
 // pingpongs with tear check on: their frame counts' rate since the last call (frames per second x10) and configuration.
-extern "C" volatile uint32_t native_t970_dpu[5];
+extern "C" volatile uint32_t native_t970_dpu[7];
 namespace {
 volatile uint32_t *gMdp;
 uint32_t gPpFrames[6];
@@ -435,8 +435,8 @@ extern "C" int t970_dpu_timing_row(char *row, size_t cap)
     const uint64_t now = mach_absolute_time();
     uint64_t ns = 0;
     if (gPpAt) absolutetime_to_nanoseconds(now - gPpAt, &ns);
-    int at = snprintf(row, cap, "[dpu] ar %x>%x waits %u late %u us %u |", native_t970_dpu[0], native_t970_dpu[1], native_t970_dpu[2],
-                      native_t970_dpu[3], native_t970_dpu[4]);
+    int at = snprintf(row, cap, "[dpu] ar %x>%x ar2 %x>%x waits %u late %u us %u |", native_t970_dpu[0], native_t970_dpu[1],
+                      native_t970_dpu[5], native_t970_dpu[6], native_t970_dpu[2], native_t970_dpu[3], native_t970_dpu[4]);
     for (unsigned n = 0; n < 6 && at < (int)cap - 60; ++n) {
         const uint32_t base = 0x71000 + 0x800 * n;
         const uint32_t te = rd(base), vsync = rd(base + 0x4), height = rd(base + 0x8), count = rd(base + 0x14), line = rd(base + 0x2c),
@@ -469,9 +469,12 @@ extern "C" int t970_dpu_timing_row(char *row, size_t cap)
 // INTF_TEAR_AUTOREFRESH_CONFIG = 0x80000002, autorefresh on with a frame count of 2, i.e. one panel update every second TE pulse; the
 // panel's TE runs at 60 Hz, so the boot loader left the panel at 30 updates a second (v93 measured 30.1). Writing 0x80000001 updates it on
 // every TE (Samsung's sde_hw_intf.c setup_autorefresh writes BIT(31) | frame_count to the same register). Only that exact value is changed.
-// native_t970_dpu[0] autorefresh before, [1] after, [2] frame waits, [3] waits that timed out, [4] total microseconds waited.
-extern "C" {volatile uint32_t native_t970_dpu[5];}
-static constexpr uint32_t kIntf1 = 0x6b800, kIntfFrameCount = 0xac, kIntfAutorefresh = 0x2b4;
+// native_t970_dpu[0] INTF1 autorefresh before, [1] after, [2] frame waits, [3] waits that timed out,
+// [4] total microseconds waited, [5] INTF2 autorefresh before, [6] after. The panel is dual-DSI: INTF2 (DSI1)
+// drives the other half, so the same exact-value fix applies to it; if the boot loader left INTF2 at
+// 0x80000002 the right half updates at half the TE rate while the left half runs at full rate.
+extern "C" {volatile uint32_t native_t970_dpu[7];}
+static constexpr uint32_t kIntf1 = 0x6b800, kIntf2 = 0x6c000, kIntfFrameCount = 0xac, kIntfAutorefresh = 0x2b4;
 extern "C" void t970_dpu_set_refresh(void)
 {
     if (!gMdp) {
@@ -481,11 +484,14 @@ extern "C" void t970_dpu_set_refresh(void)
         if (!map) return;
         gMdp = reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress());
     }
-    volatile uint32_t *reg = &gMdp[(kIntf1 + kIntfAutorefresh) / 4];
-    const uint32_t before = *reg;
-    native_t970_dpu[0] = before;
-    if (before == 0x80000002u) {*reg = 0x80000001u; __asm__ volatile("dsb sy" ::: "memory");}
-    native_t970_dpu[1] = *reg;
+    const uint32_t intf[2] = {kIntf1, kIntf2};
+    for (unsigned i = 0; i < 2; ++i) {
+        volatile uint32_t *reg = &gMdp[(intf[i] + kIntfAutorefresh) / 4];
+        const uint32_t before = *reg;
+        native_t970_dpu[i ? 5 : 0] = before;
+        if (before == 0x80000002u) {*reg = 0x80000001u; __asm__ volatile("dsb sy" ::: "memory");}
+        native_t970_dpu[i ? 6 : 1] = *reg;
+    }
 }
 // Called by the GPU presenter right before it hands a frame to the copy: returns just after INTF1's frame counter moves (a panel update
 // began or ended), at most 20 ms later, so the 1.7 ms copy runs inside the gap between two updates instead of across one (tearing).

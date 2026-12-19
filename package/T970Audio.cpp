@@ -25,7 +25,8 @@
 // t970-audio bits: 1 run, 2 internal boost OFF (bypass, VBST = VP; default since audio5: boost on, as Samsung runs it), 4 leave the amplifiers alone, 8 keep the path up after the tone (no teardown), 16 send the TDM group config and
 // enable (downstream msm-dai-q6-v2.c does that only for groups of more than one port; this board's group has one, and audio1
 // with the group enabled saw DEVICE_START fail with ADSP_EFAILED), 32 device mode (below), 64 slot mapping v1 only (default v2,
-// then v1 if refused). t970-audio-gain=N (amplifier gain step, default 6 = 6.5 dB until the volume is proven (int13: loud at iOS's lowest step at 10); Samsung runs 17 behind its protection DSP; int9's distortion was boost
+// then v1 if refused). t970-audio-gain=N (amplifier gain step, default 12 = 12.5 dB since audio14; Samsung runs 17 behind its
+// CSPL protection DSP, so without CSPL this keeps 5 dB of that headroom -- see audioThread; int9's distortion was boost
 // bypass, not gain: clean with boost on, int11), t970-audio-amp=N (tone amplitude, default 2000
 // of 32767; 20000 was startling). The tone plays only with bit 1 or 128: t970-audio=32 is the device alone (no tone), 1 the tone
 // alone, 544 device mode plus the slot sweep (sweepSample), 288 device mode plus the kernel's own sine ladder through it 5 s after it serves (see selfSample), 128 the tone as a
